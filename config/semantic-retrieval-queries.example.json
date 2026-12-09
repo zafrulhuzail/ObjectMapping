@@ -1,0 +1,13 @@
+{
+  "queries": [
+    {
+      "query_id":"test_query_001",
+      "scene_id":"REPLACE_WITH_EXPORTED_SCENE_ID",
+      "query":"Where is the trash bin?",
+      "relevant_object_ids":["REPLACE_WITH_REVIEWED_STABLE_UNITY_OBJECT_ID"],
+      "split":"test",
+      "visually_ambiguous":true
+    }
+  ],
+  "notes":"Evaluation data only. Relevant IDs must be prepared independently of predictions. Multiple IDs can be relevant. An empty list represents a query with no relevant object. Do not mix the same scene across train/calibration/validation/test splits."
+}

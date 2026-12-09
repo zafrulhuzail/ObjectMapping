@@ -1,0 +1,20 @@
+{
+  "space": "world",
+  "units_to_meters": 1.0,
+  "weld_relative_tolerance": 1e-7,
+  "section_count": 13,
+  "sample_count": 5000,
+  "seed": 42,
+  "normal_angle_degrees": 15.0,
+  "circularity_threshold": 0.88,
+  "rectangularity_threshold": 0.9,
+  "symmetry_scale": 0.05,
+  "protrusion_quantile": 0.15,
+  "protrusion_extension_fraction": 0.08,
+  "protrusion_max_perpendicular_fraction": 0.7,
+  "protrusion_cluster_radius": 0.045,
+  "minimum_protrusion_samples": 20,
+  "cavity_probe_count": 12,
+  "shallow_depression_fraction": 0.2,
+  "up_axis": 1
+}

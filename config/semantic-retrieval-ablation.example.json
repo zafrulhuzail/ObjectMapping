@@ -1,0 +1,10 @@
+{
+  "configurations": [
+    {"name":"A_clip_only","evidence_mode":"A","reranking_mode":"none","top_k":2,"aggregation":"mean_similarity"},
+    {"name":"B_geometry","evidence_mode":"B","top_k":2,"aggregation":"mean_similarity"},
+    {"name":"C_geometry_uv","evidence_mode":"C","top_k":2,"aggregation":"mean_similarity"},
+    {"name":"D_geometry_uv_context","evidence_mode":"D","top_k":2,"aggregation":"mean_similarity"},
+    {"name":"E_all_evidence","evidence_mode":"E","top_k":2,"aggregation":"mean_similarity"},
+    {"name":"E_scores_hidden","evidence_mode":"E","top_k":2,"aggregation":"mean_similarity","show_clip_scores":false}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "model": {
+    "provider": "ollama",
+    "model": "gemma3:12b",
+    "base_url": "http://127.0.0.1:11434",
+    "timeout_seconds": 180,
+    "context_length": 4096
+  },
+  "clip_model_folder": "model"
+}
