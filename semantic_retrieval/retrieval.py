@@ -29,7 +29,7 @@ def rank_vectors(query_vector, vectors, aggregation='mean_similarity', top_k=Non
     return results if top_k is None else results[:top_k]
 
 
-def retrieve_objects(store, encoder, query, scene_id=None, top_k=None, model_id=None, aggregation='mean_similarity'):
+def retrieve_objects(store, encoder, query, scene_id=None, top_k=None, model_id=None, aggregation='mean_similarity',image_representation='individual'):
     if not isinstance(query,str) or not query.strip():
         raise ValueError('A nonempty query is required')
     model_id=model_id or encoder.model_id
@@ -37,7 +37,16 @@ def retrieve_objects(store, encoder, query, scene_id=None, top_k=None, model_id=
         raise ValueError('Query encoder/checkpoint differs from stored model ID')
     model=store.model(model_id)
     query_vector=unit_vector(encoder.encode_text(query),model['dimension'])
-    results=rank_vectors(query_vector,store.vectors(model_id,scene_id),aggregation,top_k)
+    vectors=store.vectors(model_id,scene_id,representation=image_representation)
+    if image_representation=='combined_5view':
+        # If inputs were deliberately rebuilt, compare only each object's latest
+        # recorded revision, never average multiple generated sheets together.
+        selected={}
+        for row in vectors:
+            active=store.evidence(row['scene_id'],row['object_id'])['raw'].get('combined_object_image',{})
+            if active.get('view_id')==row['view_id'] and active.get('model_id')==model_id:selected[(row['scene_id'],row['object_id'])]=row
+        vectors=list(selected.values())
+    results=rank_vectors(query_vector,vectors,aggregation,top_k)
     for row in results:
-        row.update(model_id=model_id,embedding_dimension=model['dimension'],aggregation=aggregation)
+        row.update(model_id=model_id,embedding_dimension=model['dimension'],aggregation=aggregation,image_representation=image_representation)
     return results

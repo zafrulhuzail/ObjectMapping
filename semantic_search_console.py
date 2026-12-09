@@ -18,6 +18,8 @@ MODES = {
     'CLIP + Gemma: geometry and texture': 'C',
     'CLIP + Gemma: geometry, texture and relationships': 'D',
     'CLIP + Gemma: all available evidence': 'E',
+    'CLIP only - combined 5-view image': 'A_combined',
+    'CLIP + Gemma: combined 5-view images': 'B_combined',
 }
 
 
@@ -36,7 +38,7 @@ class SearchBackend:
         self.encoder = None
         self.encoder_folder = None
 
-    def search(self, database, scene, question, mode, count, group_appearance=True):
+    def search(self, database, scene, question, mode, count, group_appearance=True, progress=None):
         from semantic_retrieval.clip_adapter import ExistingClipEncoder
         from semantic_retrieval.ollama import OllamaJSONClient
         from semantic_retrieval.service import SemanticSearchService
@@ -50,16 +52,28 @@ class SearchBackend:
         if self.encoder is None or self.encoder_folder != folder:
             self.encoder = ExistingClipEncoder(folder)
             self.encoder_folder = folder
-        client = OllamaJSONClient(settings['model'], timeout=180) if mode != 'A' else None
+        combined = mode.endswith('_combined')
+        evidence_mode = mode.split('_')[0]
+        client = OllamaJSONClient(settings['model'], timeout=180) if evidence_mode != 'A' else None
         store = SemanticStore(database)
         try:
+            if combined:
+                from semantic_retrieval.multiview import build_combined_views
+                def report(i, n):
+                    if progress and (i == 1 or i % 10 == 0 or i == n):
+                        progress(f'Preparing combined images {i}/{n}. Existing images are reused.')
+                build_combined_views(store, self.encoder, scene, progress=report)
             # Keep each scene's query artifacts under that scene's experiments.
             path = Path(database).resolve()
             scene_root = next((p for p in path.parents if p.name == 'experiments'), path.parent)
             audit = ROOT / 'results'
             service = SemanticSearchService(store, self.encoder, client, audit)
             result = service.search_semantic_objects(question, scene_id=scene,
-                top_k=count, evidence_mode=mode, reranking_mode='none' if mode == 'A' else 'gemma',group_appearance=group_appearance)
+                top_k=count, evidence_mode=evidence_mode,
+                reranking_mode='none' if evidence_mode == 'A' else 'gemma', group_appearance=group_appearance,
+                image_representation='combined_5view' if combined else 'individual',
+                object_images='combined_5view' if mode == 'B_combined' else 'none',
+                enabled_sources=[] if mode == 'B_combined' else None)
             display = {}
             for candidate in result['initial_results']:
                 oid = candidate['object_id']
@@ -69,10 +83,16 @@ class SearchBackend:
                 if not name:
                     name = obj.get('raw_unity_item', {}).get('name', oid)
                 images = [r[0] for r in store.connection.execute(
-                    'SELECT image_path FROM sr_embeddings WHERE scene_id=? AND object_id=? AND model_id=? ORDER BY view_id',
+                    "SELECT e.image_path FROM sr_embeddings e LEFT JOIN sr_image_representations r USING(embedding_id) WHERE e.scene_id=? AND e.object_id=? AND e.model_id=? AND COALESCE(r.representation,'individual')='individual' ORDER BY e.view_id",
                     (scene, oid, result['retrieval_model']))]
                 analysis=raw.get('detailed_geometry_analysis',{})
+                labels = [f'View {i+1}' for i in range(len(images))]
+                sheet = raw.get('combined_object_image', {})
+                if sheet.get('path'):
+                    images.insert(0, sheet['path'])
+                    labels.insert(0, 'Combined five-view image')
                 display[oid] = {'name': name, 'images': images,
+                    'image_labels': labels,
                     'geometry_analysis':analysis.get('compact'),
                     'geometry_warnings':analysis.get('warnings',[]),
                     'geometry_analysis_status':analysis.get('status','not indexed')}
@@ -126,7 +146,7 @@ class SearchWindow:
         self.count_box = ttk.Combobox(options, textvariable=self.count, values=['2','3','5','6','10','20'], state='readonly', width=4)
         self.count_box.pack(side='left')
         settings.columnconfigure(1, weight=1)
-        ttk.Label(settings, text='Gemma uses the configured Mac server. Larger candidate sets may exceed its context limit.').grid(
+        ttk.Label(settings, text='Gemma uses your configured Ollama server. Combined-image methods prepare images on first use.').grid(
             row=3, column=0, columnspan=3, sticky='w', pady=(8,0))
         self.group_box=ttk.Checkbutton(settings,text='Group identical geometry + UV/material/texture before Gemma (count selects groups)',variable=self.group_appearance)
         self.group_box.grid(row=4,column=0,columnspan=3,sticky='w',pady=(6,0))
@@ -233,7 +253,8 @@ class SearchWindow:
         self.status.set('Searching stored CLIP embeddingsâ€¦' if mode=='A' else 'Searching with CLIP and asking Gemma. This may take a few minutes.')
         def work():
             try:
-                self.messages.put(('result', self.backend.search(database, scene, question, mode, count,grouping)))
+                self.messages.put(('result', self.backend.search(database, scene, question, mode, count,grouping,
+                    lambda text: self.messages.put(('progress', text)))))
             except Exception as error:
                 self.messages.put(('error', str(error)))
         threading.Thread(target=work, daemon=True).start()
@@ -244,6 +265,10 @@ class SearchWindow:
         except queue.Empty:
             pass
         else:
+            if kind == 'progress':
+                self.status.set(value)
+                self.root.after(100, self.poll)
+                return
             self.set_busy(False)
             if kind == 'result':
                 self.render(*value)
@@ -307,8 +332,9 @@ class SearchWindow:
         row = self.rows[selected[0]]
         self.selected_id = row['object_id']
         images = self.display[self.selected_id]['images']
-        self.view_box.configure(values=[f'View {i+1}' for i in range(len(images))])
-        self.view_number.set('View 1' if images else '')
+        labels = self.display[self.selected_id]['image_labels']
+        self.view_box.configure(values=labels)
+        self.view_number.set(labels[0] if labels else '')
         self.show_image()
         gemma = next((r for r in self.result['reranked_results'] if r['object_id']==self.selected_id),None)
         ranking_reason=gemma.get('ranking_reason') if gemma else None
@@ -336,7 +362,7 @@ class SearchWindow:
 
     def show_image(self):
         try:
-            index = int(self.view_number.get().split()[-1])-1
+            index = self.view_box.current()
             path = self.display[self.selected_id]['images'][index]
             with Image.open(path) as image:
                 image = image.convert('RGB')

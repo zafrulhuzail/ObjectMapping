@@ -19,6 +19,7 @@ def main():
     commands=parser.add_subparsers(dest='command',required=True)
     commands.add_parser('init')
     index=commands.add_parser('index');index.add_argument('manifest',type=Path);index.add_argument('--encode',action='store_true')
+    combined=commands.add_parser('build-combined');combined.add_argument('--scene-id');combined.add_argument('--output',type=Path)
     groups=commands.add_parser('group-archive');groups.add_argument('--metadata',type=Path,required=True);groups.add_argument('--scene-id',required=True);groups.add_argument('--output',type=Path,required=True)
     bundle=commands.add_parser('import-bundle');bundle.add_argument('bundle',type=Path);bundle.add_argument('--interactions',type=Path)
     export=commands.add_parser('request-unity-export');export.add_argument('--unity-project',type=Path,required=True);export.add_argument('--scene',required=True);export.add_argument('--output',type=Path,required=True);export.add_argument('--max-objects',type=int,default=0)
@@ -29,6 +30,8 @@ def main():
     search.add_argument('--timeout',type=int,default=180)
     search.add_argument('--group-appearance',action='store_true')
     search.add_argument('--geometry-evidence',choices=['detailed','basic','all'],default='detailed')
+    search.add_argument('--image-representation',choices=['individual','combined_5view'],default='individual')
+    search.add_argument('--object-images',choices=['none','combined_5view'],default='none')
     evaluate=commands.add_parser('evaluate');evaluate.add_argument('dataset',type=Path);evaluate.add_argument('--config',type=Path,required=True);evaluate.add_argument('--output',type=Path,required=True);evaluate.add_argument('--split',default='test');evaluate.add_argument('--repeats',type=int,default=1);evaluate.add_argument('--timeout',type=int,default=180)
     api=commands.add_parser('serve');api.add_argument('--host',default='127.0.0.1');api.add_argument('--port',type=int,default=8765);api.add_argument('--timeout',type=int,default=180)
     args=parser.parse_args()
@@ -50,14 +53,17 @@ def main():
         settings=load(args.settings)
         model_folder=Path(settings.get('clip_model_folder','model'))
         if not model_folder.is_absolute():model_folder=ROOT/model_folder
-        needs_encoder=args.command in {'search','serve','evaluate'} and not (args.command=='search' and args.retrieval=='metadata_only') or args.command=='index' and args.encode
+        needs_encoder=args.command in {'search','serve','evaluate','build-combined'} and not (args.command=='search' and args.retrieval=='metadata_only') or args.command=='index' and args.encode
         encoder=ExistingClipEncoder(model_folder) if needs_encoder else None
         if args.command=='index':print(json.dumps(index_manifest(store,args.manifest,encoder,args.encode),indent=2));return
+        if args.command=='build-combined':
+            from semantic_retrieval.multiview import build_combined_views
+            print(json.dumps(build_combined_views(store,encoder,args.scene_id,args.output,lambda i,n:print(f'Combined images {i}/{n}',flush=True)),indent=2));return
         client=OllamaJSONClient(settings['model'],timeout=args.timeout) if args.command!='search' or args.reranking=='gemma' else None
         service=SemanticSearchService(store,encoder,client,args.audit_root)
         if args.command=='search':
             result=service.search_semantic_objects(args.query,args.scene_id,args.retrieval,args.reranking,args.evidence_mode,args.top_k,
-                aggregation=args.aggregation,show_clip_scores=not args.hide_clip_scores,include_images=args.images,enabled_sources=args.sources,group_appearance=args.group_appearance,geometry_evidence=args.geometry_evidence)
+                aggregation=args.aggregation,show_clip_scores=not args.hide_clip_scores,include_images=args.images,enabled_sources=args.sources,group_appearance=args.group_appearance,geometry_evidence=args.geometry_evidence,image_representation=args.image_representation,object_images=args.object_images)
             print(json.dumps(result,indent=2))
         elif args.command=='evaluate':
             from semantic_retrieval.evaluation import evaluate

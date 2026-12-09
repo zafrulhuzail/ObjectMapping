@@ -138,7 +138,8 @@ def behavior_summary(value, refs, reference, object_aliases=None, scene_id=None)
     return result
 
 
-def build_evidence(store, candidates, mode='D', show_clip_scores=True, include_images=False, enabled_sources=None,geometry_evidence='all'):
+def build_evidence(store, candidates, mode='D', show_clip_scores=True, include_images=False, enabled_sources=None,geometry_evidence='all',object_images='none'):
+    if object_images not in {'none','combined_5view'}:raise ValueError('Unknown object image source')
     mode=MODE_NAMES.get(mode,mode)
     if mode not in MODES:
         raise ValueError('Evidence mode must be A, B, C, D or E')
@@ -223,15 +224,26 @@ def build_evidence(store, candidates, mode='D', show_clip_scores=True, include_i
                 if hashlib.sha256(Path(path).read_bytes()).hexdigest()!=image['sha256']:
                     raise ValueError('Appearance image changed after evidence indexing')
                 ref=reference({'source':'uv_masked_texture','file':path,'sha256':image['sha256']})
-                images.append({'object_id':alias,'evidence_ref':ref,'path':path,'sha256':image['sha256']})
+                images.append({'object_id':alias,'evidence_ref':ref,'path':path,'sha256':image['sha256'],'kind':'uv_texture'})
+        if object_images=='combined_5view':
+            descriptor=stored['raw'].get('combined_object_image',{})
+            if not descriptor.get('path') or not descriptor.get('sha256'):raise ValueError('Combined object image missing. Build combined views first.')
+            path=descriptor['path']
+            if hashlib.sha256(Path(path).read_bytes()).hexdigest()!=descriptor['sha256']:raise ValueError('Combined object image changed after indexing')
+            ref=reference({'source':'combined_object_views','file':path,'sha256':descriptor['sha256'],'source_views':descriptor.get('source_views',[])})
+            images.append({'object_id':alias,'evidence_ref':ref,'path':path,'sha256':descriptor['sha256'],'kind':'combined_object_views'})
     # Only IDs enter the model prompt, never local file paths or original reference text.
     public={'candidates':packages,'evidence_mode':mode,'clip_scores_visible':show_clip_scores,
-        'geometry_evidence':geometry_evidence,
+        'geometry_evidence':geometry_evidence,'object_images':object_images,
         'enabled_sources':list(sections),
         'numeric_projection':'Model-facing measurements rounded to 6 decimal places; originals retained in audit.',
         'limits':['AABB proportions do not establish hollowness or category.','Detailed geometry analysis uses cleaned triangles and the recorded local/world frame. Sections are sampled on X/Y/Z, with Y treated as up. Structural profiles, symmetry, voids and protrusions are heuristic, not verified anatomy. Zero detected protrusions does not prove a handle or extension is absent. Hole slices do not by themselves prove an opening. Invalid volume is withheld.','UV colour statistics describe used texels, not surface-area-weighted or final shaded appearance.','Static interactions have opaque identifiers, are not verified and may be partial. Physical meanings of state variables are unknown.','No neighbouring object identity is assumed.']}
     if images:
-        public['appearance_images']=[{'object_id':im['object_id'],'evidence_ref':im['evidence_ref'],'role':'UV-masked base-colour texture, not an object rendering'} for im in images]
+        textures=[im for im in images if im['kind']=='uv_texture']
+        objects=[im for im in images if im['kind']=='combined_object_views']
+        if textures:public['appearance_images']=[{'object_id':im['object_id'],'evidence_ref':im['evidence_ref'],'role':'UV-masked base-colour texture, not an object rendering'} for im in textures]
+        if objects:public['object_view_images']=[{'object_id':im['object_id'],'evidence_ref':im['evidence_ref'],'role':'Five views of ONE object, arranged left to right then top to bottom. Same object in every panel, not five instances. Sixth panel is blank.'} for im in objects]
+        public['image_input_order']=[{'image_number':i,'object_id':im['object_id'],'kind':im['kind'],'evidence_ref':im['evidence_ref']} for i,im in enumerate(images,1)]
     # Ensure no invalid floating-point literal can be serialized into an inference request.
     json.dumps(public,allow_nan=False)
     return public, {'identity_map':identity_map,'evidence_references':refs,'images':images}

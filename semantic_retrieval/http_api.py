@@ -6,7 +6,7 @@ from .service import SemanticSearchService
 
 
 def create_server(db, encoder, client, audit_root, host='127.0.0.1', port=8765):
-    allowed={'query','scene_id','retrieval_mode','reranking_mode','evidence_mode','top_k','model_id','aggregation','show_clip_scores','include_images','enabled_sources','group_appearance','geometry_evidence'}
+    allowed={'query','scene_id','retrieval_mode','reranking_mode','evidence_mode','top_k','model_id','aggregation','show_clip_scores','include_images','enabled_sources','group_appearance','geometry_evidence','image_representation','object_images'}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def reply(self,status,data):

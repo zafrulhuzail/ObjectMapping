@@ -6,6 +6,7 @@ import sqlite3
 import numpy as np
 
 MIGRATION = (Path(__file__).parent / 'migrations/001_initial.sql').read_text(encoding='utf-8')
+MIGRATION_2 = (Path(__file__).parent / 'migrations/002_image_representations.sql').read_text(encoding='utf-8')
 
 
 def canonical(value):
@@ -54,9 +55,9 @@ class SemanticStore:
     def migrate(self):
         exists=self.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",('sr_migrations',)).fetchone()
         latest=self.connection.execute('SELECT MAX(version) FROM sr_migrations').fetchone()[0] if exists else None
-        if latest is not None and latest > 1:
+        if latest is not None and latest > 2:
             raise ValueError('Database schema is newer than this module')
-        self.connection.executescript('BEGIN;\n'+MIGRATION+'\nINSERT OR IGNORE INTO sr_migrations(version) VALUES (1);\nCOMMIT;')
+        self.connection.executescript('BEGIN;\n'+MIGRATION+'\nINSERT OR IGNORE INTO sr_migrations(version) VALUES (1);\n'+MIGRATION_2+'\nINSERT OR IGNORE INTO sr_migrations(version) VALUES (2);\nCOMMIT;')
 
     def close(self):
         self.connection.close()
@@ -87,17 +88,23 @@ class SemanticStore:
             self.connection.execute('INSERT OR IGNORE INTO sr_evidence(scene_id,object_id,evidence_hash,features_json,raw_json) VALUES (?,?,?,?,?)', (scene_id,object_id,digest,features_text,raw_text))
         return digest
 
-    def put_embedding(self, scene_id, object_id, model_id, view_id, image_sha256, image_path, vector):
+    def put_embedding(self, scene_id, object_id, model_id, view_id, image_sha256, image_path, vector,representation='individual',provenance=None):
+        if representation not in {'individual','combined_5view'}:raise ValueError('Unknown image representation')
         model = self.model(model_id)
         blob = encode_vector(vector, model['dimension'])
         row = self.connection.execute('SELECT * FROM sr_embeddings WHERE scene_id=? AND object_id=? AND model_id=? AND view_id=?',(scene_id,object_id,model_id,view_id)).fetchone()
         if row:
             if row['image_sha256'] != image_sha256 or bytes(row['vector']) != blob:
                 raise ValueError('Existing view differs. Use an explicit new view/revision ID. Nothing overwritten.')
+            recorded=self.connection.execute('SELECT representation,provenance_json FROM sr_image_representations WHERE embedding_id=?',(row['embedding_id'],)).fetchone()
+            if (recorded['representation'] if recorded else 'individual')!=representation:raise ValueError('Existing view has a different image representation')
+            if recorded and provenance is not None and recorded['provenance_json']!=canonical(provenance):raise ValueError('Existing view provenance differs')
             return False
         with self.connection:
             self.connection.execute('INSERT INTO sr_embeddings(scene_id,object_id,model_id,view_id,image_sha256,image_path,dimension,dtype,normalized,vector) VALUES (?,?,?,?,?,?,?,?,?,?)',
                 (scene_id,object_id,model_id,view_id,image_sha256,str(image_path),model['dimension'],'<f4',1,blob))
+            eid=self.connection.execute('SELECT last_insert_rowid()').fetchone()[0]
+            self.connection.execute('INSERT INTO sr_image_representations VALUES (?,?,?)',(eid,representation,canonical(provenance or {})))
         return True
 
     def model(self, model_id):
@@ -108,13 +115,16 @@ class SemanticStore:
         result['specification'] = json.loads(result.pop('specification_json'))
         return result
 
-    def vectors(self, model_id, scene_id=None):
+    def vectors(self, model_id, scene_id=None,representation=None):
+        if representation not in {None,'individual','combined_5view'}:raise ValueError('Unknown image representation')
         model = self.model(model_id)
-        sql='SELECT * FROM sr_embeddings WHERE model_id=?'
+        sql="SELECT e.*,COALESCE(r.representation,'individual') AS representation,r.provenance_json FROM sr_embeddings e LEFT JOIN sr_image_representations r ON r.embedding_id=e.embedding_id WHERE e.model_id=?"
         parameters=[model_id]
         if scene_id is not None:
-            sql+=' AND scene_id=?';parameters.append(scene_id)
-        rows=self.connection.execute(sql+' ORDER BY scene_id,object_id,view_id',parameters).fetchall()
+            sql+=' AND e.scene_id=?';parameters.append(scene_id)
+        if representation is not None:
+            sql+=" AND COALESCE(r.representation,'individual')=?";parameters.append(representation)
+        rows=self.connection.execute(sql+' ORDER BY e.scene_id,e.object_id,e.view_id',parameters).fetchall()
         result=[]
         for row in rows:
             if row['dimension'] != model['dimension']:

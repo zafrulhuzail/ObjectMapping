@@ -16,12 +16,14 @@ class SemanticSearchService:
 
     def search_semantic_objects(self, query, scene_id=None, retrieval_mode='clip', reranking_mode='gemma',
                                 evidence_mode='D', top_k=None, model_id=None, aggregation='mean_similarity',
-                                show_clip_scores=True, include_images=False, enabled_sources=None, group_appearance=False,geometry_evidence='detailed'):
+                                show_clip_scores=True, include_images=False, enabled_sources=None, group_appearance=False,geometry_evidence='detailed',image_representation='individual',object_images='none'):
         if not isinstance(query,str) or not query.strip():raise ValueError('A nonempty query is required')
         if scene_id is not None and not isinstance(scene_id,str):raise ValueError('scene_id must be a string or null')
         if not isinstance(show_clip_scores,bool) or not isinstance(include_images,bool):raise ValueError('Evidence switches must be JSON booleans')
         if not isinstance(group_appearance,bool):raise ValueError('group_appearance must be a JSON boolean')
         if geometry_evidence not in {'basic','detailed','all'}:raise ValueError('Unknown geometry evidence profile')
+        if image_representation not in {'individual','combined_5view'}:raise ValueError('Unknown image representation')
+        if object_images not in {'none','combined_5view'}:raise ValueError('Unknown object image source')
         if retrieval_mode not in {'clip','metadata_only'} or reranking_mode not in {'gemma','none'}:
             raise ValueError('Unknown retrieval/reranking mode')
         mode=MODE_NAMES.get(evidence_mode,evidence_mode)
@@ -37,6 +39,7 @@ class SemanticSearchService:
             'top_k':top_k,'model_id':resolved_model,'aggregation':aggregation,'show_clip_scores':show_clip_scores,'include_images':include_images,'enabled_sources':enabled_sources}
         config['group_appearance']=group_appearance
         config['geometry_evidence']=geometry_evidence
+        config.update(image_representation=image_representation,object_images=object_images)
         config['reply_protocol']=REPLY_PROTOCOL
         config['reranking_implementation_sha256']=hashlib.sha256((Path(__file__).parent/'rerank.py').read_bytes()).hexdigest()
         config.update(system_prompt_sha256=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
@@ -46,7 +49,7 @@ class SemanticSearchService:
         (folder/'run-config.json').write_text(json.dumps(config,indent=2),encoding='utf-8')
         if retrieval_mode=='clip':
             if self.encoder is None:raise ValueError('CLIP encoder is required')
-            initial=retrieve_objects(self.store,self.encoder,query,scene_id,None if group_appearance else top_k,resolved_model,aggregation)
+            initial=retrieve_objects(self.store,self.encoder,query,scene_id,None if group_appearance else top_k,resolved_model,aggregation,image_representation)
         else:
             initial=[]
         candidates=initial if retrieval_mode=='clip' else [{'scene_id':o['scene_id'],'object_id':o['object_id']} for o in self.store.objects(scene_id)]
@@ -84,7 +87,7 @@ class SemanticSearchService:
         else:
             rerank_start=time.perf_counter()
             try:
-                public,private=build_evidence(self.store,candidates,mode,show_clip_scores and retrieval_mode=='clip',include_images,enabled_sources,geometry_evidence)
+                public,private=build_evidence(self.store,candidates,mode,show_clip_scores and retrieval_mode=='clip',include_images,enabled_sources,geometry_evidence,object_images)
                 if grouping:
                     byid={(g['representative']['scene_id'],g['representative']['object_id']):g for g in grouping['groups']}
                     for alias,original in private['identity_map'].items():

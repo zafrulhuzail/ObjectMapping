@@ -103,3 +103,15 @@ Install `requirements-dev.txt` into `.venv`, then run `python -m pytest tests -q
 Tests simulate some model replies and do not establish recognition accuracy.
 The CLIP assets come from `Xenova/clip-vit-base-patch32`, revision and SHA256 hashes
 recorded in `config/clip-model-manifest.json`, based on OpenAI CLIP ViT-B/32.
+# Combined five-view experiment
+
+Restart `Open_Object_Search.cmd` after updating the code. The Method list now includes:
+
+- **CLIP only - combined 5-view image** compares the query with one image embedding per object.
+- **CLIP + Gemma: combined 5-view images** uses that retrieval and sends the selected objects' combined PNGs to Gemma. This method supplies CLIP scores and the object images, without numeric geometry, UV colour statistics or relationships.
+
+Each square PNG contains all five original views in a three-column, two-row layout. The sixth slot is blank. It contains no object names or labels. The database records the image path, hash, five source view hashes and its separate embedding. Original methods still use the five original embeddings.
+
+The first combined search automatically builds the images and embeddings under `data/office/combined-views`. Later searches reuse them. This also works with the existing office data package, so no new data download is required. Images are sent to Ollama as base64 PNG data, not filesystem paths. Start with two candidate groups because images consume model context.
+
+Combining views does not guarantee improvement. CLIP resizes the entire square to its input resolution, making each view smaller. Keep both methods for comparison. Missing five-view sets are reported in `build-summary.json` and are not silently replaced with individual images. Moving the data folder may require automatic regeneration of derived embeddings.
